@@ -1,0 +1,736 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["fullTextSearch"]
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  ENUMS
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+enum Role {
+  GUEST
+  HOST
+  ADMIN
+}
+
+enum Language {
+  en
+  hi
+  mr
+  ta
+  te
+  bn
+}
+
+enum ListingStatus {
+  DRAFT
+  PUBLISHED
+  UNLISTED
+  SUSPENDED
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum PropertyType {
+  APARTMENT
+  HOUSE
+  VILLA
+  COTTAGE
+  FARMHOUSE
+  HOUSEBOAT
+  TREEHOUSE
+  TENT
+  HERITAGE_HAVELI
+  STUDIO
+  BUNGALOW
+  PALACE
+}
+
+enum Category {
+  BEACH
+  MOUNTAINS
+  HERITAGE
+  JUNGLE
+  CITY
+  VILLAGE
+  LAKEFRONT
+  DESERT
+  ISLAND
+  COUNTRYSIDE
+  BACKWATERS
+  HILL_STATION
+  PILGRIMAGE
+  SPIRITUAL
+}
+
+enum BookingStatus {
+  PENDING
+  CONFIRMED
+  CHECKED_IN
+  CHECKED_OUT
+  CANCELLED
+  REFUNDED
+  NO_SHOW
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum PaymentMethod {
+  UPI
+  CARD
+  NETBANKING
+  WALLET
+  EMI
+}
+
+enum PayoutMethod {
+  BANK_TRANSFER
+  UPI
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  SYSTEM
+  BOOKING_REQUEST
+  BOOKING_UPDATE
+}
+
+enum ExperienceType {
+  GUIDED_TOUR
+  COOKING_CLASS
+  TREK
+  CULTURAL_WORKSHOP
+  ADVENTURE_SPORT
+  WELLNESS
+  PHOTOGRAPHY_WALK
+  FARM_VISIT
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  AUTH (NextAuth v5 adapter tables)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  USER
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model User {
+  id                 String             @id @default(cuid())
+  name               String?
+  email              String?            @unique
+  emailVerified      DateTime?
+  phone              String?            @unique
+  phoneVerified      Boolean            @default(false)
+  image              String?
+  bio                String?            @db.Text
+  role               Role               @default(GUEST)
+  preferredLanguage  Language           @default(en)
+
+  // KYC / Aadhaar
+  aadhaarVerified    Boolean            @default(false)
+  aadhaarHash        String?            // SHA-256 hash — never store raw
+  aadhaarVerifiedAt  DateTime?
+  aadhaarLastFour    String?            @db.VarChar(4)
+  governmentIdUrl    String?            // encrypted Cloudinary URL
+
+  // WhatsApp
+  whatsappPhone      String?            @unique
+  whatsappOptIn      Boolean            @default(false)
+
+  // Vernacular
+  preferredCurrency  String             @default("INR")
+
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  // Relations
+  accounts           Account[]
+  sessions           Session[]
+  hostProfile        HostProfile?
+  listings           Listing[]
+  bookings           Booking[]          @relation("GuestBookings")
+  reviewsWritten     Review[]           @relation("ReviewAuthor")
+  sentMessages       Message[]          @relation("SentMessages")
+  conversations      ConversationParticipant[]
+  wishlists          Wishlist[]
+  notifications      Notification[]
+  experiencesHosted  Experience[]       @relation("ExperienceHost")
+  experienceBookings ExperienceBooking[]
+
+  @@index([email])
+  @@index([phone])
+  @@index([whatsappPhone])
+  @@index([role])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  HOST PROFILE (GST, payouts)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model HostProfile {
+  id               String       @id @default(cuid())
+  userId           String       @unique
+  displayName      String?
+
+  // GST details
+  gstNumber        String?      // 15-char GSTIN
+  gstVerified      Boolean      @default(false)
+  gstVerifiedAt    DateTime?
+  panNumber        String?      // for TDS purposes
+  panVerified      Boolean      @default(false)
+
+  // Business details (for corporate hosts)
+  businessName     String?
+  businessAddress  String?
+  businessState    String?
+
+  // Payout
+  payoutMethod     PayoutMethod @default(BANK_TRANSFER)
+  bankAccountName  String?
+  bankName         String?
+  bankAccountNo    String?      // encrypted at rest
+  bankIfsc         String?
+  upiId            String?
+
+  // Host stats
+  superhost        Boolean      @default(false)
+  responseRate     Float        @default(0)
+  responseTimeMin  Int          @default(0)
+  acceptanceRate   Float        @default(0)
+  totalEarningsInr Float        @default(0)
+  languages        Language[]   @default([en, hi])
+
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  LISTING
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model Listing {
+  id                   String             @id @default(cuid())
+  title                String             @db.VarChar(120)
+  slug                 String             @unique
+  description          String             @db.Text
+  status               ListingStatus      @default(DRAFT)
+  verificationStatus   VerificationStatus @default(PENDING)
+
+  // Type & category
+  propertyType         PropertyType
+  category             Category
+
+  // Location
+  address              String
+  landmark             String?
+  city                 String
+  state                String
+  pincode              String             @db.VarChar(6)
+  country              String             @default("India")
+  latitude             Float
+  longitude            Float
+
+  // Property details
+  maxGuests            Int
+  bedrooms             Int
+  beds                 Int
+  bathrooms            Float
+
+  // Amenities stored as text array
+  amenities            String[]
+  houseRules           String?            @db.Text
+
+  // Pricing — all in INR paise for precision
+  pricePerNightInr     Int
+  cleaningFeeInr       Int                @default(0)
+  securityDepositInr   Int                @default(0)
+  weeklyDiscountPct    Float              @default(0)
+  monthlyDiscountPct   Float              @default(0)
+  extraGuestFeeInr     Int                @default(0)
+  baseGuestCount       Int                @default(2)
+
+  // Flags
+  instantBook          Boolean            @default(false)
+  selfCheckIn          Boolean            @default(false)
+  petsAllowed          Boolean            @default(false)
+  smokingAllowed       Boolean            @default(false)
+  wifiAvailable        Boolean            @default(true)
+  acAvailable          Boolean            @default(false)
+  parkingAvailable     Boolean            @default(false)
+
+  // Check-in/out
+  checkInTime          String             @default("14:00")
+  checkOutTime         String             @default("11:00")
+
+  // Vernacular descriptions
+  titleHi              String?            @db.VarChar(120)
+  descriptionHi        String?            @db.Text
+  titleRegional        String?            @db.VarChar(120)  // Tamil/Telugu/Bengali/Marathi
+  descriptionRegional  String?            @db.Text
+  regionalLanguage     Language?
+
+  // Tier-2/3 city flags
+  isTier2City          Boolean            @default(false)
+  nearestAirport       String?
+  nearestRailway       String?
+  distanceFromCityKm   Float?
+
+  // AI embedding for smart search
+  embedding            Float[]
+
+  // Aggregated stats
+  avgRating            Float              @default(0)
+  reviewCount          Int                @default(0)
+  viewCount            Int                @default(0)
+  bookingCount         Int                @default(0)
+
+  // Owner
+  hostId               String
+
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  // Relations
+  host                 User               @relation(fields: [hostId], references: [id], onDelete: Cascade)
+  images               ListingImage[]
+  bookings             Booking[]
+  reviews              Review[]
+  wishlists            Wishlist[]
+  calendarBlocks       CalendarBlock[]
+
+  @@index([hostId])
+  @@index([status, verificationStatus])
+  @@index([city])
+  @@index([state])
+  @@index([category])
+  @@index([pricePerNightInr])
+  @@index([latitude, longitude])
+  @@index([slug])
+  @@index([avgRating(sort: Desc)])
+  @@index([instantBook])
+  @@index([status, verificationStatus, category])
+  @@index([city, pricePerNightInr])
+  @@index([category, pricePerNightInr, avgRating])
+  @@index([isTier2City, category])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  LISTING IMAGE
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model ListingImage {
+  id           String  @id @default(cuid())
+  listingId    String
+  cloudinaryId String
+  url          String
+  blurHash     String?
+  caption      String?
+  order        Int     @default(0)
+  isCover      Boolean @default(false)
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, order])
+  @@index([listingId, isCover])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  CALENDAR BLOCK
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model CalendarBlock {
+  id        String   @id @default(cuid())
+  listingId String
+  startDate DateTime @db.Date
+  endDate   DateTime @db.Date
+  reason    String?
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, startDate, endDate])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  BOOKING
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model Booking {
+  id                 String        @id @default(cuid())
+  listingId          String
+  guestId            String
+  status             BookingStatus @default(PENDING)
+
+  // Dates
+  checkIn            DateTime      @db.Date
+  checkOut           DateTime      @db.Date
+  nights             Int
+  guests             Int
+
+  // Pricing breakdown (all in paise)
+  nightlyRateInr     Int
+  subtotalInr        Int
+  cleaningFeeInr     Int
+  securityDepositInr Int           @default(0)
+  serviceFeeInr      Int
+  gstAmountInr       Int
+  totalInr           Int
+  hostPayoutInr      Int
+  discountInr        Int           @default(0)
+
+  // Razorpay
+  razorpayOrderId    String?       @unique
+  razorpayPaymentId  String?       @unique
+  paymentStatus      PaymentStatus @default(PENDING)
+  paymentMethod      PaymentMethod?
+
+  // Invoice
+  invoiceNumber      String?       @unique
+  invoiceUrl         String?
+
+  // Guest notes
+  specialRequests    String?       @db.Text
+
+  // Cancellation
+  cancelledAt        DateTime?
+  cancelReason       String?
+  refundAmountInr    Int?
+
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  // Relations
+  listing            Listing       @relation(fields: [listingId], references: [id])
+  guest              User          @relation("GuestBookings", fields: [guestId], references: [id])
+  review             Review?
+  gstInvoice         GSTInvoice?
+
+  @@index([listingId])
+  @@index([guestId])
+  @@index([status])
+  @@index([checkIn, checkOut])
+  @@index([razorpayOrderId])
+  @@index([invoiceNumber])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  REVIEW (with sub-ratings)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model Review {
+  id            String  @id @default(cuid())
+  bookingId     String  @unique
+  listingId     String
+  authorId      String
+
+  // Overall
+  rating        Float
+
+  // Sub-ratings (1–5)
+  cleanliness   Float
+  communication Float
+  location      Float
+  value         Float
+  accuracy      Float
+  checkIn       Float
+
+  text          String  @db.Text
+  verifiedStay  Boolean @default(true)
+
+  // Host response
+  hostReply     String? @db.Text
+  hostRepliedAt DateTime?
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  booking       Booking  @relation(fields: [bookingId], references: [id])
+  listing       Listing  @relation(fields: [listingId], references: [id])
+  author        User     @relation("ReviewAuthor", fields: [authorId], references: [id])
+
+  @@index([listingId, createdAt(sort: Desc)])
+  @@index([authorId])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  MESSAGING
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model Conversation {
+  id            String                    @id @default(cuid())
+  listingId     String?
+  lastMessage   String?
+  lastActivity  DateTime                  @default(now())
+  createdAt     DateTime                  @default(now())
+
+  participants  ConversationParticipant[]
+  messages      Message[]
+
+  @@index([lastActivity(sort: Desc)])
+}
+
+model ConversationParticipant {
+  id             String       @id @default(cuid())
+  conversationId String
+  userId         String
+  unreadCount    Int          @default(0)
+  lastReadAt     DateTime?
+
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id             String       @id @default(cuid())
+  conversationId String
+  senderId       String
+  type           MessageType  @default(TEXT)
+  content        String       @db.Text
+  imageUrl       String?
+  read           Boolean      @default(false)
+
+  createdAt      DateTime     @default(now())
+
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         User         @relation("SentMessages", fields: [senderId], references: [id])
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  WISHLIST
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model Wishlist {
+  id        String   @id @default(cuid())
+  userId    String
+  listingId String
+  name      String   @default("My Wishlist")
+
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, listingId])
+  @@index([userId])
+  @@index([listingId])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  EXPERIENCE (India-specific: guided tours, treks, etc.)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model Experience {
+  id                 String             @id @default(cuid())
+  title              String             @db.VarChar(120)
+  slug               String             @unique
+  description        String             @db.Text
+  type               ExperienceType
+  status             ListingStatus      @default(DRAFT)
+  verificationStatus VerificationStatus @default(PENDING)
+
+  // Location
+  city               String
+  state              String
+  meetingPoint       String
+  latitude           Float
+  longitude          Float
+
+  // Details
+  durationMinutes    Int
+  maxParticipants    Int
+  languages          Language[]         @default([en, hi])
+  includes           String[]
+  whatToBring        String[]
+
+  // Pricing (paise)
+  pricePerPersonInr  Int
+  groupDiscountPct   Float              @default(0)
+
+  // Media
+  coverImageUrl      String?
+  images             String[]
+
+  // Stats
+  avgRating          Float              @default(0)
+  reviewCount        Int                @default(0)
+  bookingCount       Int                @default(0)
+
+  // Host
+  hostId             String
+
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  host               User               @relation("ExperienceHost", fields: [hostId], references: [id], onDelete: Cascade)
+  bookings           ExperienceBooking[]
+
+  @@index([hostId])
+  @@index([city])
+  @@index([type])
+  @@index([status])
+  @@index([slug])
+}
+
+model ExperienceBooking {
+  id              String        @id @default(cuid())
+  experienceId    String
+  guestId         String
+  date            DateTime      @db.Date
+  participants    Int
+  totalInr        Int
+  status          BookingStatus @default(PENDING)
+  razorpayOrderId String?       @unique
+
+  createdAt       DateTime      @default(now())
+
+  experience      Experience    @relation(fields: [experienceId], references: [id])
+  guest           User          @relation(fields: [guestId], references: [id])
+
+  @@index([experienceId])
+  @@index([guestId])
+  @@index([date])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  NOTIFICATION
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+enum NotificationChannel {
+  IN_APP
+  WHATSAPP
+  EMAIL
+  SMS
+  PUSH
+}
+
+model Notification {
+  id        String              @id @default(cuid())
+  userId    String
+  title     String
+  body      String
+  link      String?
+  read      Boolean             @default(false)
+  channel   NotificationChannel @default(IN_APP)
+  externalId String?            // Twilio message SID, email ID, etc.
+  sentAt    DateTime?
+  failedAt  DateTime?
+  failReason String?
+
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, read, createdAt(sort: Desc)])
+  @@index([channel, sentAt])
+}
+
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+//  GST INVOICE (for corporate travelers)
+// ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+model GSTInvoice {
+  id              String   @id @default(cuid())
+  bookingId       String   @unique
+  invoiceNumber   String   @unique
+  invoiceDate     DateTime @default(now())
+
+  // Supplier (Host)
+  supplierGSTIN   String?
+  supplierPAN     String?
+  supplierName    String
+  supplierAddress String
+
+  // Recipient (Guest / Company)
+  recipientGSTIN  String?
+  recipientName   String
+  recipientAddress String?
+  recipientState  String
+
+  // SAC details
+  sacCode         String   @default("998525")
+  placeOfSupply   String
+
+  // Amounts (paise)
+  subtotalPaise      Int
+  cgstPaise          Int     @default(0)
+  sgstPaise          Int     @default(0)
+  igstPaise          Int     @default(0)
+  platformFeePaise   Int     @default(0)
+  platformGSTPaise   Int     @default(0)
+  totalPaise         Int
+
+  // PDF
+  pdfUrl          String?
+
+  createdAt       DateTime @default(now())
+
+  booking         Booking  @relation(fields: [bookingId], references: [id])
+
+  @@index([recipientGSTIN])
+  @@index([invoiceDate])
+}
